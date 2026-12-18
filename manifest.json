@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "PescaSkills",
-  "version": "1.0.14",
+  "version": "1.0.30",
   "background": {
     "service_worker": "notification-worker.js"
   },
@@ -12,6 +12,7 @@
         "https://www.twitch.tv/*"
       ],
       "js": [
+        "activities-core.js",
         "twish-status-core.js",
         "smart-selectors-core.js",
         "fishing-sound.js",
@@ -32,7 +33,9 @@
         "twish-status-core.js",
         "smart-selectors-core.js",
         "event-history.js",
-        "twish-status.js"
+        "twish-status.js",
+        "live-mode.js",
+        "protect-all.js"
       ],
       "run_at": "document_idle"
     }
@@ -55,5 +58,8 @@
   "permissions": [
     "storage",
     "notifications"
+  ],
+  "host_permissions": [
+    "https://twish.com.br/*"
   ]
 }

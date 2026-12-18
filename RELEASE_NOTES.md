@@ -1,3 +1,16 @@
+# 🎣 PescaSkills v1.0.30
+
+- Melhoria na sincronização do cooldown da pesca e dos eventos.
+- Novo Modo Live no Twish, com transmissão, chat e recursos do PescaSkills na mesma tela.
+- Cards de Torneio e Frota do Capitão, com contadores e botões para entrar ou embarcar com um clique.
+- Comprador do Porto com lista de espécies procuradas, quantidades no inventário e preparação do comando de venda.
+- Proteção temporária das espécies durante a Tempestade, com remoção após a confirmação do fim do evento.
+- Barra de vida do Kraken, com vida atual e total, e informações do castigo quando ele não é derrotado.
+
+Após atualizar, recarregue as páginas da Twitch e do Twish. Mantenha o Twish aberto e conectado no mesmo navegador.
+
+---
+
 # 🎣 PescaSkills v1.0.14
 
 - Cooldown da pesca no texto do atalho: `$pescar - 0:33`.

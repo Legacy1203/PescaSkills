@@ -4,6 +4,9 @@
   if (window.__twishCommandsV2Loaded) return;
   window.__twishCommandsV2Loaded = true;
 
+  const liveChat = location.pathname === "/embed/casalskills/chat"
+    && location.ancestorOrigins[0] === "https://twish.com.br";
+  if (location.pathname.startsWith("/embed/") && !liveChat) return;
   const INVENTORY_URL = "https://twish.com.br/c/casalskills/inventory";
   const SHOP_URL = "https://twish.com.br/c/casalskills/shop";
   const COMMANDS_URL = "https://twish.com.br/c/casalskills/commands";
@@ -14,8 +17,11 @@
   const EVENT_STATUS_STORAGE_KEY = "pescaskills.eventStatus.v1";
   const SMART_DATA_STORAGE_KEY = "pescaskills.smartData.v1";
   const EVENT_HISTORY_STORAGE_KEY = "pescaskills.eventHistory.v1";
+  const EVENT_FISHING_STORAGE_KEY = "pescaskills.eventFishing.v1";
+  let protectionState = null;
   let eventHistoryState = null;
   let smartDataState = null;
+  let confirmedFishingState = null;
   let fishingStatusState = null;
   let eventStatusState = null;
   const MAX_QUICK_SHORTCUTS = 6;
@@ -133,6 +139,11 @@
   }
 
   function getFishingUiState() {
+    if (confirmedFishingState && confirmedFishingState.account === getFishingAccount()) {
+      const seconds = Math.ceil((confirmedFishingState.readyAt - Date.now()) / 1000);
+      const cooldown = seconds > 0 ? Math.floor(seconds / 60) + ":" + String(seconds % 60).padStart(2, "0") : null;
+      return {mode: cooldown ? "cooldown" : "available", cooldown, tooltip: cooldown ? "Pescar • " + cooldown : "Pescar"};
+    }
     const state=fishingStatusState;
     const age=state ? Date.now()-state.updatedAt : Infinity;
     const match=state?.cooldown?.match(/^(\d{1,2}):(\d{2})$/);
@@ -186,12 +197,126 @@
     if (desc) desc.textContent = ui.active ? ui.tooltip : "Consulte os eventos do Twish.";
   }
 
+  let activitiesState = null;
+  const activityPending = new Map();
+  const activityMessages = new Map();
+
+  function requestActivities() {
+    return chrome.runtime.sendMessage({type: "pescaskills.activities.refresh"}).catch(() => {});
+  }
+
+  function activityCards() {
+    return globalThis.PescaSkillsActivities.cards(activitiesState, getFishingAccount());
+  }
+
+  function renderActivities(host) {
+    for (const activity of activityCards()) {
+      const pending = activityPending.has(activity.kind);
+      const row = document.createElement("div");
+      row.className = "twish-event-active";
+      row.dataset.hasSale = "true";
+      row.style.cssText = "height:auto;min-height:40px;margin-bottom:6px";
+      const name = document.createElement("strong");
+      name.textContent = activity.name;
+      const time = document.createElement("span");
+      time.className = "twish-event-time";
+      const seconds = Number.isFinite(activity.seconds) ? activity.seconds : 0;
+      time.textContent = (activity.timeLabel ? activity.timeLabel + " " : "") + Math.floor(seconds / 60) + ":" + String(seconds % 60).padStart(2, "0");
+      time.title = activity.detail;
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "twish-event-sell";
+      button.textContent = pending ? "Aguardando…" : activity.label;
+      button.disabled = pending || !activity.canJoin;
+      button.style.opacity = button.disabled ? ".45" : "1";
+      button.title = activity.detail;
+      button.onclick = () => sendActivityEntry(activity.kind);
+      row.append(name, time, button);
+      const detail = document.createElement("span");
+      detail.style.cssText = "grid-column:1/-1;font-size:10px";
+      detail.textContent = activity.detail;
+      row.appendChild(detail);
+      const message = activityMessages.get(activity.kind);
+      if (message) {
+        const status = document.createElement("span");
+        status.setAttribute("role", "status");
+        status.style.cssText = "grid-column:1/-1;font-size:10px;white-space:normal";
+        status.textContent = message;
+        row.appendChild(status);
+      }
+      host.appendChild(row);
+    }
+  }
+
+  async function sendActivityEntry(kind) {
+    if (activityPending.has(kind)) return;
+    activityPending.set(kind, true);
+    activityMessages.delete(kind);
+    refreshEventUi();
+    try {
+      await requestActivities();
+      // Storage notifications and the poll response can arrive in either order.
+      const saved = await chrome.storage.local.get("pescaskills.activities.v1");
+      activitiesState = saved["pescaskills.activities.v1"];
+      const activity = activityCards().find(card => card.kind === kind);
+      if (!activity?.canJoin) throw new Error("A entrada não está disponível.");
+      const editor = findEditor();
+      if (!editor) throw new Error("Entre na sua conta da Twitch para usar o chat.");
+      const current = editor instanceof HTMLInputElement || editor instanceof HTMLTextAreaElement ? editor.value : editor.textContent;
+      if (current?.trim()) throw new Error("Envie ou apague a mensagem que já está no campo do chat.");
+      insertCommand(activity.command);
+      await new Promise(resolve => setTimeout(resolve, 120));
+      const updatedEditor = findEditor();
+      const text = updatedEditor instanceof HTMLInputElement || updatedEditor instanceof HTMLTextAreaElement ? updatedEditor.value : updatedEditor?.textContent;
+      const send = document.querySelector('[data-a-target="chat-send-button"]');
+      if (text?.trim() !== activity.command || !send || send.disabled || send.getAttribute("aria-disabled") === "true") {
+        throw new Error("O chat não liberou o envio. Confira o campo de mensagem.");
+      }
+      send.click();
+      for (let attempt = 0; attempt < 6; attempt++) {
+        await new Promise(resolve => setTimeout(resolve, 2000));
+        await requestActivities();
+        const result = await chrome.storage.local.get("pescaskills.activities.v1");
+        activitiesState = result["pescaskills.activities.v1"];
+        const latest = activityCards().find(card => card.kind === kind);
+        if (latest?.joined) return;
+        if (!latest || !latest.canJoin) break;
+      }
+      throw new Error("Entrada sem confirmação do Twish. Confira a resposta do bot no chat.");
+    } catch (error) {
+      activityMessages.set(kind, error.message);
+    } finally {
+      activityPending.delete(kind);
+      refreshEventUi();
+    }
+  }
+
+  chrome.storage.local.get("pescaskills.activities.v1").then(saved => {
+    activitiesState = saved["pescaskills.activities.v1"];
+    refreshEventUi();
+  });
+  chrome.storage.onChanged.addListener((changes, area) => {
+    if (area === "local" && changes["pescaskills.activities.v1"]) {
+      activitiesState = changes["pescaskills.activities.v1"].newValue;
+      for (const activity of activityCards()) {
+        if (activity.joined) activityMessages.delete(activity.kind);
+      }
+      refreshEventUi();
+    }
+  });
+  requestActivities();
+  setInterval(() => { if (document.visibilityState === "visible") requestActivities(); }, 15000);
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") requestActivities(); });
+  window.addEventListener("focus", requestActivities);
+
   function renderQuickEventStatus() {
     const host = document.querySelector(`#${ROOT_ID} .twish-event-host`);
     if (!host) return;
     host.replaceChildren();
     const eventUi = getEventUiState();
     host.dataset.active = String(eventUi.active);
+    renderActivities(host);
+    host.dataset.active = String(eventUi.active || activityCards().length > 0);
     if (!eventUi.active) return;
 
     const active = document.createElement("div");
@@ -206,6 +331,67 @@
     time.className = "twish-event-time";
     time.textContent = `⏱ ${eventUi.remaining}`;
     active.append(name, time);
+    if (eventUi.name === "O Kraken" && Number.isFinite(eventUi.healthLeft) && Number.isFinite(eventUi.healthTotal) && eventUi.healthTotal > 0 && eventUi.healthLeft >= 0 && eventUi.healthLeft <= eventUi.healthTotal) {
+      active.dataset.hasHealth = "true";
+      const health = document.createElement("div");
+      health.className = "twish-event-health";
+      health.setAttribute("role", "progressbar");
+      health.setAttribute("aria-label", "Vida do Kraken");
+      health.setAttribute("aria-valuemin", "0");
+      health.setAttribute("aria-valuemax", String(eventUi.healthTotal));
+      health.setAttribute("aria-valuenow", String(eventUi.healthLeft));
+      health.title = `Vida do Kraken: ${eventUi.healthLeft}/${eventUi.healthTotal}`;
+      const fill = document.createElement("span");
+      fill.className = "twish-event-health-fill";
+      fill.style.width = `${eventUi.healthLeft / eventUi.healthTotal * 100}%`;
+      health.appendChild(fill);
+      const healthText = document.createElement("span");
+      healthText.className = "twish-event-health-text";
+      healthText.textContent = `${eventUi.healthLeft}/${eventUi.healthTotal}`;
+      health.appendChild(healthText);
+      active.appendChild(health);
+    }
+    if (eventUi.buyerSpecies || eventUi.name === "Comprador do Porto") {
+      active.dataset.hasSale = "true";
+      const buyer = document.createElement("button");
+      buyer.type = "button";
+      buyer.className = "twish-event-sell";
+      buyer.textContent = "🧺";
+      buyer.title = "Peixes procurados";
+      buyer.setAttribute("aria-label", "Peixes procurados");
+      buyer.onclick = () => {
+        const panel = document.getElementById(PANEL_ID);
+        if (!panel) return;
+        togglePanel(true);
+        openPortBuyerPicker(panel);
+      };
+      active.appendChild(buyer);
+    }
+    if (eventUi.name === "Tempestade") {
+      active.dataset.hasSale = "true";
+      const protect = document.createElement("button");
+      protect.type = "button";
+      protect.className = "twish-event-sell";
+      const state = protectionState?.account === getFishingAccount() ? protectionState : null;
+      const running = state?.running && Date.now() - state.updatedAt < 15000;
+      protect.textContent = running ? `🛡️ ${state.completed || 0}/${state.total}` : "🛡️";
+      protect.disabled = Boolean(running);
+      protect.title = state?.message || "Proteger todas as espécies. Proteção temporária durante a Tempestade.";
+      protect.setAttribute("aria-label", "Proteger todas as espécies");
+      protect.onclick = () => {
+        if (!getEventUiState().active || getEventUiState().name !== "Tempestade") return;
+        protectAllSpecies();
+      };
+      active.appendChild(protect);
+      if (state?.message) {
+        const status = document.createElement("span");
+        status.setAttribute("role", "status");
+        status.style.cssText = "grid-column:1/-1;font-size:10px;white-space:normal";
+        status.textContent = running ? `Protegendo espécies ${state.completed || 0}/${state.total}` : state.message;
+        active.style.height = "auto";
+        active.appendChild(status);
+      }
+    }
     if (eventUi.name === "Venda Turbinada") {
       active.dataset.hasSale = "true";
       const sell = document.createElement("button");
@@ -245,7 +431,7 @@
       eventHistoryState = result?.[EVENT_HISTORY_STORAGE_KEY] || null;
       fishingStatusState = result?.[FISHING_STATUS_STORAGE_KEY] || null;
       eventStatusState = result?.[EVENT_STATUS_STORAGE_KEY] || null;
-      smartDataState = result?.[SMART_DATA_STORAGE_KEY, EVENT_HISTORY_STORAGE_KEY] || null;
+      smartDataState = result?.[SMART_DATA_STORAGE_KEY] || null;
       renderEventHistory();
       window.PescaSkillsAlerts?.observe(fishingStatusState, eventStatusState);
       refreshFishingButtons();
@@ -257,17 +443,47 @@
       if(changes[EVENT_HISTORY_STORAGE_KEY])eventHistoryState=changes[EVENT_HISTORY_STORAGE_KEY].newValue||null;
       if (changes[FISHING_STATUS_STORAGE_KEY]) {
         fishingStatusState = changes[FISHING_STATUS_STORAGE_KEY].newValue || null;
+        if (confirmedFishingState && fishingStatusState?.status === "available" && fishingStatusState.updatedAt >= confirmedFishingState.readyAt) {
+          confirmedFishingState = null;
+        }
         refreshFishingButtons();
         refreshFishingCards();
       }
-      if (changes[SMART_DATA_STORAGE_KEY, EVENT_HISTORY_STORAGE_KEY]) smartDataState = changes[SMART_DATA_STORAGE_KEY, EVENT_HISTORY_STORAGE_KEY].newValue || null;
+      if (changes["pescaskills.protectAll.v1"]) {
+        protectionState = changes["pescaskills.protectAll.v1"].newValue;
+        refreshEventUi();
+      }
+      if (changes[SMART_DATA_STORAGE_KEY]) smartDataState = changes[SMART_DATA_STORAGE_KEY].newValue || null;
+      const eventFishing = changes[EVENT_FISHING_STORAGE_KEY]?.newValue;
+      if (eventFishing) applyConfirmedFishingState(eventFishing, eventFishing.account);
       if (changes[EVENT_STATUS_STORAGE_KEY]) {
         eventStatusState = changes[EVENT_STATUS_STORAGE_KEY].newValue || null;
         refreshEventUi();
       }
       window.PescaSkillsAlerts?.observe(fishingStatusState, eventStatusState);
     });
-    setInterval(() => { refreshFishingButtons(); refreshFishingCards(); refreshEventUi(); renderEventHistory(); }, 1000);
+    setInterval(() => {
+      refreshFishingButtons(); refreshFishingCards(); refreshEventUi(); renderEventHistory(); refreshProtectionTest();
+      document.querySelector(`#${PANEL_ID}[data-open="true"] .twish-smart`)?.refreshPortBuyer?.();
+    }, 1000);
+  }
+
+  function watchEventRefresh() {
+    let checkedDeadline;
+    const request = () => {
+      if (document.visibilityState !== "visible") return;
+      chrome.runtime.sendMessage({type: "pescaskills.events.refresh"}).catch(() => {});
+    };
+    document.addEventListener("visibilitychange", request);
+    window.addEventListener("focus", request);
+    setInterval(request, 15000);
+    setInterval(() => {
+      const deadline = eventStatusState?.endsAt;
+      if (document.visibilityState !== "visible" || !Number.isFinite(deadline) || deadline > Date.now() || deadline === checkedDeadline) return;
+      checkedDeadline = deadline;
+      request();
+    }, 1000);
+    request();
   }
 
   let draggedQuickId = null;
@@ -431,6 +647,57 @@
     moveCaretToEnd(editor);
   }
 
+  function getFishingAccount() {
+    const login=smartDataState?.data?.me?.login;
+    return typeof login === "string" ? login.toLowerCase() : null;
+  }
+
+  function applyConfirmedFishingState(state, account) {
+    if (!state || getFishingAccount() !== account) return;
+    if (confirmedFishingState?.account === account && confirmedFishingState.sampledAt > state.sampledAt) return;
+    confirmedFishingState = {...state, account};
+    refreshFishingButtons();
+    refreshFishingCards();
+  }
+
+  function watchFishingSend() {
+    const rowSelector='[data-a-target="chat-line-message"], [data-test-selector="chat-line-message"], .chat-line__message';
+    let pendingObserver, stopTimer;
+    const stop=()=>{pendingObserver?.disconnect();clearTimeout(stopTimer);};
+    const arm=()=>{
+      const account=getFishingAccount(), editor=findEditor();
+      const text=editor instanceof HTMLInputElement || editor instanceof HTMLTextAreaElement ? editor.value : editor?.textContent;
+      if (!account || text?.trim()!=="$pescar") return;
+      stop();
+      const seen=new WeakSet(document.querySelectorAll(rowSelector));
+      pendingObserver=new MutationObserver(()=>{
+        for(const row of document.querySelectorAll(rowSelector)) {
+          if(seen.has(row)) continue;
+          const author=row.querySelector('[data-a-target="chat-message-username"], .chat-author__display-name');
+          const name=(author?.getAttribute('data-a-user') || author?.textContent || "").trim().toLowerCase();
+          const body=row.querySelector('[data-a-target="chat-line-message-body"], [data-test-selector="chat-line-message-body"]');
+          const message=body?.textContent || [...row.querySelectorAll('.text-fragment')].map(part=>part.textContent).join("");
+          if (!author || !message) continue;
+          seen.add(row);
+          if(name!==account || message.trim()!=="$pescar") continue;
+          stop();
+          chrome.runtime.sendMessage({type:"pescaskills.fishing.sent",account}).then(result=>{
+            applyConfirmedFishingState(result?.state, account);
+          }).catch(()=>{});
+          break;
+        }
+      });
+      pendingObserver.observe(document.documentElement,{childList:true,subtree:true,characterData:true});
+      stopTimer=setTimeout(stop,10000);
+    };
+    document.addEventListener("keydown",event=>{
+      if(event.key==="Enter" && !event.shiftKey && !event.isComposing && findEditor()?.contains(event.target)) arm();
+    },true);
+    document.addEventListener("click",event=>{
+      if(event.target?.closest?.('[data-a-target="chat-send-button"]')) arm();
+    },true);
+  }
+
   function isSmartCommand(id) { return ["$isca ", "$comprar ", "$vender ", "$titulo "].includes(id); }
 
   const CLICK_SEND_KEY = "pescaskills.clickSendFishing.v1";
@@ -530,6 +797,7 @@
       .twish-px-btn[data-event-active="true"]{background:#c87a38;box-shadow:inset 0 0 0 2px #ffe59a,0 0 12px rgba(255,213,90,.8),3px 3px 0 #1c100a}
       .twish-event-host{display:none;width:100%;box-sizing:border-box;margin:0 0 6px}.twish-event-host[data-active="true"]{display:block}
       .twish-event-active[data-has-sale="true"]{grid-template-columns:minmax(0,1fr) auto auto}.twish-event-sell{justify-self:end;border:1px solid currentColor;background:transparent;color:inherit;padding:5px 7px;font:700 10px/1.2 "Courier New",monospace;white-space:nowrap;cursor:pointer}.twish-event-sell:hover{background:rgba(128,128,128,.2)}.twish-event-sell:focus-visible{outline:2px solid currentColor;outline-offset:2px}
+      .twish-event-active[data-has-health="true"]{position:relative;padding-top:18px}.twish-event-health{position:absolute;top:0;left:0;right:0;height:14px;background:#30121a;overflow:hidden;box-shadow:0 1px 0 rgba(0,0,0,.5)}.twish-event-health-fill{position:absolute;top:0;right:0;display:block;height:100%;background:linear-gradient(90deg,#b91635,#ff354b)}.twish-event-health-text{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:#fff;font:700 10px/14px monospace;text-shadow:0 1px 2px #000;pointer-events:none}
       .twish-event-active{grid-column:1/-1;display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;height:40px;gap:8px;padding:6px 10px;border:2px solid #8b5528;background:#f3d89d;box-shadow:inset 0 0 0 2px #fff0c9,3px 3px 0 #72553b;color:#3b2114}.twish-event-active strong{min-width:0;font-size:12px;line-height:1.2;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.twish-event-time{font-size:12px;line-height:1.2;font-weight:900;justify-self:end;white-space:nowrap}.twish-event-active[data-has-progress="true"]{height:50px;row-gap:3px;grid-template-rows:auto auto}.twish-event-active[data-has-progress="true"] .twish-event-time{grid-column:2;grid-row:1/3;align-self:center}.twish-event-progress{grid-column:1;grid-row:2;font-size:10px;font-weight:700;line-height:1.1;opacity:.9}
       .twish-card[data-fishing-status="cooldown"]{opacity:.55;filter:saturate(.25);cursor:not-allowed}.twish-card[data-fishing-status="available"]{filter:none}.twish-card[data-event-active="true"]{filter:none;opacity:1;box-shadow:inset 0 0 0 2px #fff0c9,0 0 10px rgba(255,213,90,.72)}
       .twish-smart{grid-column:1/-1;display:flex;flex-direction:column;gap:10px;min-width:0}.twish-smart-head{display:flex;align-items:center;gap:10px;padding-bottom:9px;border-bottom:1px solid rgba(108,60,34,.3)}.twish-smart-back{flex:0 0 auto;border:1px solid #6c3c22;background:#d2bd92;color:#3a210f;padding:7px 9px;font:800 10px "Courier New",monospace;cursor:pointer}.twish-smart-back:hover{background:#ffe9b6}.twish-smart-heading{min-width:0}.twish-smart-title{font-size:14px;font-weight:900;line-height:1.15}.twish-smart-input{width:100%;height:36px;padding:0 11px;border:1px solid #6c3c22;background:#fff3d1;color:#3a210f;font:700 11px "Courier New",monospace;outline:none}.twish-smart-results{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;align-content:start}.twish-smart-item{min-width:0;display:grid;grid-template-columns:1fr auto;gap:6px 8px;padding:10px;border:1px solid #6c3c22;background:#f4dfad;color:#3b2114;box-shadow:2px 2px 0 rgba(114,85,59,.55)}.twish-smart-item-main{min-width:0}.twish-smart-name{display:block;font-size:11px;font-weight:900;line-height:1.25}.twish-smart-meta{display:block;grid-column:1/-1;font-size:9px;line-height:1.35;color:#765038}.twish-smart-badge{align-self:start;min-height:17px;padding:3px 5px;border:1px solid #8b5528;background:#d69a43;color:#3b2114;font-size:8px;font-weight:900;white-space:nowrap}.twish-smart-badge:empty{display:none}.twish-smart-actions{grid-column:1/-1;display:flex;align-items:center;gap:6px;margin-top:3px;padding-top:8px;border-top:1px solid rgba(108,60,34,.24)}.twish-smart-qty-label{margin-right:auto;font-size:9px;font-weight:800;opacity:.72}.twish-smart-step{width:26px;height:26px;padding:0;border:1px solid #6c3c22;background:#d2bd92;color:#3a210f;font:900 14px/1 "Courier New",monospace;cursor:pointer}.twish-smart-qty-input{width:44px;height:26px;padding:0 4px;border:1px solid #6c3c22;background:#fff3d1;color:#3a210f;text-align:center;font:800 10px "Courier New",monospace}.twish-smart-go{height:27px;padding:0 9px;border:1px solid #542d19;background:#a95f2d;color:#fff0bd;font:900 9px "Courier New",monospace;cursor:pointer}.twish-smart-go:hover{background:#c87a38}.twish-smart-title-action{grid-column:1/-1;justify-self:end;margin-top:3px}.twish-smart-manual{align-self:center;margin-top:2px;padding:7px 12px;border:1px solid #8b6747;background:transparent;color:#594735;font:800 9px "Courier New",monospace;cursor:pointer}.twish-smart-empty{grid-column:1/-1;padding:18px;border:1px dashed rgba(108,60,34,.45);text-align:center;font-size:10px;opacity:.75}@media(max-width:700px){.twish-smart-results{grid-template-columns:1fr}}
@@ -683,6 +951,98 @@
     return null;
   }
 
+  function getPortBuyerOrders(event) {
+    const parse = PescaSkillsStatusCore.parsePortBuyerAnnouncement;
+    const description = parse(event.description);
+    if (description) return description;
+
+    const rows = document.querySelectorAll('[data-a-target="chat-line-message"], [data-test-selector="chat-line-message"], .chat-line__message');
+    for (const row of Array.from(rows).reverse()) {
+      const author = row.querySelector('[data-a-target="chat-message-username"], .chat-author__display-name');
+      const login = (author?.getAttribute("data-a-user") || author?.textContent || "").trim().toLowerCase();
+      if (login !== "twishgamebot") continue;
+      const body = row.querySelector('[data-a-target="chat-line-message-body"], [data-test-selector="chat-line-message-body"]');
+      const text = body?.textContent || Array.from(row.querySelectorAll(".text-fragment"), fragment => fragment.textContent).join("");
+      const orders = parse(text);
+      if (!orders) continue;
+      const elapsed = row.querySelector("time")?.dateTime;
+      if (elapsed && Date.parse(elapsed) < eventStatusState.endsAt - 11 * 60 * 1000) break;
+      if (event.buyerSpecies?.length && (orders.species.length !== event.buyerSpecies.length || !orders.species.every(id => event.buyerSpecies.includes(id)))) break;
+      return orders;
+    }
+    return event.buyerSpecies?.length ? {species: event.buyerSpecies, limit: 1} : null;
+  }
+
+  function portBuyerOptions() {
+    const event = getEventUiState();
+    if (!event.active || (!event.buyerSpecies && event.name !== "Comprador do Porto")) return null;
+    const orders = getPortBuyerOrders(event);
+    if (!orders) return null;
+    const data = PescaSkillsStatusCore.getSmartData(smartDataState, ["me", "inventory"]);
+    if (!data?.me?.login || !Array.isArray(data.inventory?.fish)) return null;
+    return PescaSkillsSmartCore.buildPortBuyerOptions(data.inventory, orders.species, data.me.login, orders.limit);
+  }
+
+  function openPortBuyerPicker(panel) {
+    const list = panel.querySelector(".twish-list");
+    const picker = document.createElement("div");
+    picker.className = "twish-smart";
+    picker.innerHTML = `<div class="twish-smart-head"><button class="twish-smart-back" type="button">← Voltar</button><div class="twish-smart-heading"><div class="twish-smart-title">Peixes procurados</div></div></div><div class="twish-smart-results"></div>`;
+    picker.querySelector(".twish-smart-back").onclick = () => renderGroup(panel, panel.dataset.activeGroup || "eventos");
+    const results = picker.querySelector(".twish-smart-results");
+    let lastSignature;
+    picker.refreshPortBuyer = () => {
+      const options = portBuyerOptions();
+      const event = getEventUiState();
+      const message = !event.active || (!event.buyerSpecies && event.name !== "Comprador do Porto")
+        ? "O Comprador do Porto encerrou."
+        : !options ? "Aguardando os pedidos e o inventário do Twish."
+        : options.length === 0 ? "Nenhuma captura própria disponível para os pedidos atuais."
+        : "O Twish confirma se ainda há bônus na hora da venda.";
+      const signature = JSON.stringify([message, options]);
+      if (signature === lastSignature) return;
+      lastSignature = signature;
+      const note = document.createElement("div");
+      note.className = "twish-smart-empty";
+      note.textContent = message;
+      results.replaceChildren(note);
+      for (const fish of options || []) {
+        const card = document.createElement("div");
+        card.className = "twish-smart-item";
+        card.innerHTML = '<div class="twish-smart-item-main"><span class="twish-smart-name"></span></div><div class="twish-smart-actions"><label class="twish-smart-qty-label">Quantidade <input class="twish-smart-qty-input" type="number" min="1" step="1" value="1"></label><button type="button" class="twish-smart-go">Preparar venda</button></div>';
+        card.querySelector(".twish-smart-name").textContent = `${fish.emoji || ""} ${fish.name}`.trim();
+        const stock = document.createElement("span");
+        stock.className = "twish-smart-meta";
+        stock.textContent = fish.owned > 0 ? `Você tem ${fish.owned}` : "Você não tem nenhum";
+        card.querySelector(".twish-smart-item-main").appendChild(stock);
+        if (fish.count === 0) {
+          card.querySelector(".twish-smart-actions").remove();
+          if (fish.owned > 0) {
+            const unavailable = document.createElement("span");
+            unavailable.className = "twish-smart-meta";
+            unavailable.textContent = "Nenhum exemplar disponível para esta venda.";
+            card.appendChild(unavailable);
+          }
+          results.appendChild(card);
+          continue;
+        }
+        const quantity = card.querySelector("input");
+        quantity.max = String(fish.count);
+        card.querySelector("button").onclick = () => {
+          const current = portBuyerOptions()?.find(item => item.id === fish.id);
+          if (!current || current.count < 1) { picker.refreshPortBuyer(); return; }
+          const count = Math.min(current.count, Math.max(1, Math.floor(Number(quantity.value) || 1)));
+          insertCommand(PescaSkillsSmartCore.buildCommand("sell", current.id, count));
+          togglePanel(false);
+        };
+        results.appendChild(card);
+      }
+    };
+    list.replaceChildren(picker);
+    picker.refreshPortBuyer();
+    picker.querySelector(".twish-smart-back").focus();
+  }
+
   function openSmartPicker(panel, command) {
     const list = panel.querySelector(".twish-list"); list.replaceChildren();
     let cfg = smartConfig(command); const wrap = document.createElement("div"); wrap.className="twish-smart";
@@ -806,6 +1166,34 @@
     host.appendChild(list);
   }
 
+  function refreshProtectionTest() {
+    const section = document.querySelector("#" + PANEL_ID + " [data-protection-test]");
+    if (!section) return;
+    const state = protectionState?.account === getFishingAccount() ? protectionState : null;
+    const running = state?.running && Date.now() - state.updatedAt < 15000;
+    section.querySelectorAll("button").forEach(button => { button.disabled = Boolean(running); });
+    section.querySelector('[role="status"]').textContent = running
+      ? `${state.action === "unprotect" ? "Desprotegendo" : "Protegendo"} espécies ${state.completed || 0}/${state.total}`
+      : state?.message || "Na Tempestade, a proteção será removida ao confirmar o fim. O teste fora do evento aguarda a próxima Tempestade.";
+  }
+
+  function protectAllSpecies(action = "protect") {
+    const account = getFishingAccount();
+    protectionState = {account, action, running: Boolean(account), completed: 0, total: "…",
+      message: account ? "Conectando ao Twish…" : "Abra o Twish conectado e recarregue a página.", updatedAt: Date.now()};
+    refreshEventUi();
+    refreshProtectionTest();
+    if (!account) return;
+    chrome.runtime.sendMessage({type: "pescaskills.protectAll", account, action}).then(result => {
+      if (result?.error) throw new Error(result.error);
+      if (!result) throw new Error("Recarregue a extensão e as páginas da Twitch e do Twish.");
+    }).catch(error => {
+      protectionState = {account, running: false, message: error.message, updatedAt: Date.now()};
+      refreshEventUi();
+      refreshProtectionTest();
+    });
+  }
+
   function renderGroup(panel, groupId) {
     const group = COMMAND_GROUPS.find(g => g.id === groupId) || COMMAND_GROUPS[0];
     panel.dataset.activeGroup = group.id;
@@ -856,6 +1244,28 @@
       list.appendChild(card);
     });
     if (group.id === "eventos") {
+      const test = document.createElement("section");
+      test.className = "twish-smart";
+      test.dataset.protectionTest = "true";
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "twish-smart-go";
+      button.style.cssText = "height:auto;padding:10px";
+      button.textContent = "🛡️ Proteger todas as espécies (teste)";
+      button.onclick = () => protectAllSpecies();
+      const status = document.createElement("span");
+      status.className = "twish-smart-meta";
+      status.setAttribute("role", "status");
+      const unprotect = document.createElement("button");
+      unprotect.type = "button";
+      unprotect.className = "twish-smart-go";
+      unprotect.style.cssText = "height:auto;padding:10px";
+      unprotect.textContent = "Desproteger todas as espécies";
+      unprotect.title = "Remove também as proteções que você colocou manualmente.";
+      unprotect.onclick = () => protectAllSpecies("unprotect");
+      test.append(button, unprotect, status);
+      list.appendChild(test);
+      refreshProtectionTest();
       const history = document.createElement("section"); history.className = "pescaskills-history"; history.setAttribute("aria-label","Histórico de eventos de hoje");
       list.appendChild(history); renderEventHistory();
     }
@@ -903,6 +1313,10 @@
     const editor = findEditor();
     if (!editor) return null;
     const chatInput = editor.closest('[data-a-target="chat-input"]');
+    if (liveChat) {
+      const composer = editor.closest(".chat-input") || chatInput?.parentElement;
+      return composer?.parentElement || null;
+    }
     if (chatInput?.parentElement) return chatInput.parentElement;
 
     let node = editor;
@@ -936,7 +1350,16 @@
     document.body.appendChild(panel);
     root.appendChild(eventHost);
     root.appendChild(quick);
-    mountPoint.insertBefore(root, mountPoint.firstChild);
+    if (liveChat) {
+      const editor = findEditor();
+      const composer = editor?.closest(".chat-input") || editor?.closest('[data-a-target="chat-input"]')?.parentElement;
+      root.style.padding = "5px 12px 2px";
+      quick.style.justifyContent = "start";
+      quick.style.columnGap = "6px";
+      mountPoint.insertBefore(root, composer);
+    } else {
+      mountPoint.insertBefore(root, mountPoint.firstChild);
+    }
     renderQuickBar();
     renderQuickEventStatus();
   }
@@ -955,5 +1378,7 @@
 
   observer.observe(document.documentElement, { childList: true, subtree: true });
   startFishingStatusSync();
+  watchFishingSend();
+  if (!liveChat) watchEventRefresh();
   mount();
 })();

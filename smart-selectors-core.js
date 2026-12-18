@@ -5,5 +5,28 @@
   function buildTitleOptions(me,titles){const owned=new Set(me?.owned?.title_ids||[]);const all=titleGroups.flatMap(k=>titles?.[k]||[]);return all.filter(x=>owned.has(x.id)).map(x=>({...x,name:x.male_display_name||x.female_display_name||x.id,equipped:me?.equipment?.title_id===x.id})).sort((a,b)=>a.name.localeCompare(b.name));}
   function buildShopOptions(shop){return Object.entries(shop||{}).filter(([,v])=>Array.isArray(v)).flatMap(([category,items])=>items.map(x=>({...x,category}))).filter(x=>x.id&&x.name&&Number.isFinite(Number(x.discounted_cost??x.cost))).sort((a,b)=>a.name.localeCompare(b.name));}
   function buildCommand(kind,id,qty=1){if(kind==='title')return `$titulo ${id}`;const q=Math.max(1,Math.floor(Number(qty)||1));if(kind==='bait')return `$isca ${id} ${q}`;if(kind==='sell')return `$vender ${id} ${q}`;if(kind==='buy')return `$comprar ${id} ${q}`;return ''}
-  return {buildBaitOptions,buildSellOptions,buildTitleOptions,buildShopOptions,buildCommand};
+  function buildPortBuyerOptions(inventory, species, login, limit = 3) {
+    if (!login) return [];
+    const normalize = name => String(name || "").trim().replace(/^@/, "").toLowerCase();
+    const account = normalize(login);
+    const fishById = new Map();
+    for (const fish of buildSellOptions(inventory)) {
+      const previous = fishById.get(fish.id);
+      fishById.set(fish.id, previous ? {
+        ...previous, count: previous.count + fish.count,
+        instances: [...(previous.instances || []), ...(fish.instances || [])]
+      } : fish);
+    }
+    return [...new Set(species)].map(id => {
+      const fish = fishById.get(id);
+      const owned = fish?.count || 0;
+      const eligible = (fish?.instances || []).filter(instance =>
+        instance && !instance.locked && !instance.escrowed && normalize(instance.caught_by) === account);
+      return {
+        id, name: fish?.name || id, emoji: fish?.emoji,
+        owned, count: Math.min(limit, owned, eligible.length)
+      };
+    });
+  }
+  return {buildBaitOptions,buildSellOptions,buildPortBuyerOptions,buildTitleOptions,buildShopOptions,buildCommand};
 });

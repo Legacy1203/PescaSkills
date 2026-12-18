@@ -1,4 +1,5 @@
 "use strict";
+importScripts("twish-status-core.js", "event-history.js", "fishing-refresh.js", "event-refresh.js", "protect-all.js", "activities-worker.js");
 
 
 // One background worker handles all Twish tabs and remembers transitions

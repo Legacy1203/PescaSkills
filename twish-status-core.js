@@ -71,6 +71,14 @@
     return fallback || { active: false };
   }
 
+  function parsePortBuyerAnnouncement(text) {
+    const match = String(text || "").trim().match(/^(?:⚓\s*)?Comprador do Porto!\s*Ele quer\s+([a-z0-9_,\s-]+?)\s+e paga\s+[\d,.]+x\s+por até\s+(\d+)\s+de cada\b/i);
+    if (!match) return null;
+    const species = match[1].split(/\s*,\s*|\s+e\s+/i).map(id => id.trim().toLowerCase()).filter(id => /^[a-z0-9_-]+$/.test(id));
+    const limit = Number(match[2]);
+    return species.length && Number.isSafeInteger(limit) && limit > 0 ? {species: [...new Set(species)], limit} : null;
+  }
+
   function parseTwishEventApi(data, fetchedAt, now = Date.now()) {
     if (!data || !fresh(fetchedAt, now)) return null;
     if (!("event" in data) && !("grande_evento" in data)) return null;
@@ -82,9 +90,25 @@
       const seconds = Math.max(0, Math.ceil(event.seconds_remaining - (now - fetchedAt) / 1000));
       if (!seconds) continue;
       const result = { active: true, name: event.name, description: typeof event.message === "string" ? event.message : "", remaining: formatSeconds(seconds), endsAt: fetchedAt + event.seconds_remaining * 1000, kind: event === data.grande_evento ? "grand" : "regular" };
+      if (event.kind === "species_buyer") {
+        result.buyerSpecies = Array.isArray(event.species)
+          ? [...new Set(event.species.map(species => species?.id).filter(id => typeof id === "string" && /^[a-z0-9_-]+$/i.test(id)))]
+          : [];
+      }
+      if (event.name === "O Kraken" && event.phase === "failed") {
+        const effect = Array.isArray(event.effects) ? event.effects.find(effect => effect?.kind === "cooldown_multiplier" && Number.isFinite(effect.value) && effect.value > 1) : null;
+        if (effect) {
+          const percent = new Intl.NumberFormat("pt-BR", {maximumFractionDigits: 2}).format(effect.value * 100);
+          result.description = `A meta não foi atingida a tempo.\nCastigo: cooldown de $pescar aumentado para ${percent}% do normal.`;
+        }
+      }
       if (event.name === "Barco Misterioso" && event.phase === "open" && Number.isFinite(event.progress_count) && event.progress_count >= 0 && Number.isFinite(event.progress_target) && event.progress_target > 0) {
         result.progressCount = event.progress_count;
         result.progressTarget = event.progress_target;
+      }
+      if (event.name === "O Kraken" && Number.isFinite(event.health?.left) && Number.isFinite(event.health?.total) && event.health.total > 0 && event.health.left >= 0 && event.health.left <= event.health.total) {
+        result.healthLeft = event.health.left;
+        result.healthTotal = event.health.total;
       }
       return result;
     }
@@ -94,8 +118,8 @@
   function getEventUiState(state, now = Date.now()) {
     if (!state?.active || !stateFresh(state,now) || (Number.isFinite(state.endsAt) && state.endsAt <= now)) return { active: false, tooltip: "$evento" };
     const remaining = Number.isFinite(state.endsAt) ? formatSeconds(Math.ceil((state.endsAt - now) / 1000)) : state.remaining;
-    return { active: true, name: state.name, description: state.description, remaining, kind: state.kind, progressCount: state.progressCount, progressTarget: state.progressTarget, tooltip: `${state.name} • ${remaining}` };
+    return { active: true, name: state.name, description: state.description, remaining, kind: state.kind, progressCount: state.progressCount, progressTarget: state.progressTarget, healthLeft: state.healthLeft, healthTotal: state.healthTotal, buyerSpecies: state.buyerSpecies, tooltip: `${state.name} • ${remaining}` };
   }
 
-  return { STALE_AFTER_MS, SMART_STALE_AFTER_MS, BACKGROUND_STALE_AFTER_MS, fresh, stateFresh, getSmartData, parseTwishFishingApi, REGULAR_EVENTS, GRAND_EVENTS, parseTwishFishingTitle, getFishingUiState, parseTwishEventCandidates, parseTwishEventApi, getEventUiState };
+  return { parsePortBuyerAnnouncement, STALE_AFTER_MS, SMART_STALE_AFTER_MS, BACKGROUND_STALE_AFTER_MS, fresh, stateFresh, getSmartData, parseTwishFishingApi, REGULAR_EVENTS, GRAND_EVENTS, parseTwishFishingTitle, getFishingUiState, parseTwishEventCandidates, parseTwishEventApi, getEventUiState };
 });

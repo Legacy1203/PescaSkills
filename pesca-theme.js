@@ -5,7 +5,10 @@
   const THEME_STORAGE_KEY = "pescaskills.theme.v1";
   const DEFAULT_THEME = "skills";
 
+  let sharedTheme;
+
   function getTheme() {
+    if (sharedTheme) return sharedTheme;
     try {
       const saved = localStorage.getItem(THEME_STORAGE_KEY);
       return saved === "classic" || saved === "skills" ? saved : DEFAULT_THEME;
@@ -25,6 +28,8 @@
   function setTheme(theme) {
     const normalized = theme === "classic" ? "classic" : "skills";
     try { localStorage.setItem(THEME_STORAGE_KEY, normalized); } catch (_) {}
+    sharedTheme = normalized;
+    chrome.storage.local.set({[THEME_STORAGE_KEY]: normalized}).catch(() => {});
     applyTheme(normalized);
     return normalized;
   }
@@ -128,6 +133,19 @@
     document.head.appendChild(style);
   }
 
+  function receiveTheme(theme) {
+    if (theme !== "classic" && theme !== "skills") return;
+    sharedTheme = theme;
+    applyTheme(theme);
+    const selector = document.querySelector("#" + PANEL_ID + " .twish-theme-select");
+    if (selector) selector.value = theme;
+  }
+  chrome.storage.onChanged.addListener((changes, area) => {
+    if (area === "local") receiveTheme(changes[THEME_STORAGE_KEY]?.newValue);
+  });
+  chrome.storage.local.get(THEME_STORAGE_KEY).then(saved => {
+    if (!sharedTheme) receiveTheme(saved[THEME_STORAGE_KEY]);
+  }).catch(() => {});
   applyTheme(getTheme());
   applyBranding();
 
