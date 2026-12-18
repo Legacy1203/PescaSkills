@@ -1,47 +1,53 @@
 # Política de Privacidade — PescaSkills
 
-Última atualização: 22 de outubro de 2026.
+Última atualização em 18 de dezembro de 2026.
 
 ## Finalidade
 
-O PescaSkills é uma extensão para Microsoft Edge que facilita o uso dos comandos do Twish no chat da Twitch. Exibe atalhos, cooldown, eventos e seletores de jogadores, iscas, peixes, títulos e itens da loja. Os comandos são preparados no campo do chat e enviados após o usuário pressionar Enter. Se o usuário ativar Arremesso automático, o clique no atalho rápido de pesca envia $pescar; não há envio por temporizador.
+O PescaSkills facilita o uso dos comandos do Twish no chat da Twitch, com atalhos, cooldown, eventos, Torneios, Frota do Capitão, seletores e avisos opcionais. O Modo Live exibe o player e o chat oficiais da Twitch dentro da página do Twish.
+
+Por padrão, os comandos são preparados para confirmação com Enter. Arremesso automático é opcional e envia $pescar após o clique do usuário. Os botões Entrar e Embarcar enviam seus respectivos comandos ao clicar. As ações de proteger e desproteger espécies usam a sessão conectada do Twish. A proteção temporária registra as espécies alteradas para retirar essas proteções após a confirmação do fim da Tempestade.
 
 ## Dados acessados e utilizados
 
-A extensão lê nomes de usuário visíveis no chat da Twitch para a seleção de jogadores. Cooldown e eventos são obtidos pelas APIs do Twish, sem depender do título ou dos contadores visuais da página.
+A extensão lê nomes de usuários visíveis no chat para seleção de jogadores. Também observa o envio de $pescar e as mensagens visíveis do TwishGameBot usadas para identificar os pedidos do Comprador do Porto.
 
-Na sessão já autenticada do usuário no Twish, consulta as APIs de conta/jogador, inventário, loja, títulos e eventos ativos. As respostas podem incluir identificadores da conta, dados do jogador, saldo de moedas do jogo, equipamentos, itens possuídos, quantidades e títulos desbloqueados. Essas respostas são armazenadas localmente para disponibilizar os seletores na Twitch.
+Na sessão já autenticada do usuário no Twish, consulta informações da conta, inventário, loja, títulos, cooldown, eventos, Torneios, expedições e espécies protegidas. As respostas podem incluir login, equipamentos, itens, quantidades, saldo de moedas do jogo e participação nas atividades. O título da aba do Twish também pode ser usado para acompanhar o cooldown.
 
-Também guarda preferências de tema, atalhos, ordem dos atalhos, Arremesso automático, sons e notificações. A consulta pública de eventos permite exibir a descrição, o tempo restante e o progresso do Barco Misterioso. Não lê o conteúdo das mensagens do chat, não registra teclas nem mantém um histórico de navegação. Não solicita senhas, dados de cartão, localização ou informações de saúde.
+Esses dados são utilizados para exibir informações, preparar comandos, confirmar participação e executar as ações solicitadas. A extensão não solicita senhas, dados de cartão, localização ou informações de saúde.
 
 ## Armazenamento e duração
 
-Os estados e respostas do Twish ficam no armazenamento local da extensão no navegador, compartilhado entre suas abas do Twish e da Twitch. São substituídos quando novas consultas são concluídas. O cache de inventário, loja, conta e títulos pode permanecer até ser substituído ou o armazenamento da extensão ser removido. Os estados de pesca e eventos de uma sessão anterior do navegador são descartados quando a nova sessão de sincronização é inicializada. Fechar uma aba não apaga os estados de outras abas. A validade para apresentação é de até 90 segundos para pesca e eventos obtidos em segundo plano, respeitando também o prazo de término; os dados dos seletores exigidos para cada ação têm validade de 60 segundos por consulta. Falhas não renovam esses prazos.
+Os estados e respostas do Twish ficam no armazenamento local da extensão no navegador e são atualizados por novas consultas. Os dados utilizados pelos seletores exigem consultas recentes. Falhas de consulta não renovam os prazos de validade.
 
-Tema, atalhos, Arremesso automático e sons ficam no armazenamento local do site da Twitch. Preferências de notificações ficam no armazenamento local da extensão; estados de transição para evitar notificações repetidas ficam no armazenamento de sessão da extensão. Não existe um prazo automático de exclusão para todas essas preferências e caches.
+Preferências de tema, atalhos, ordem dos atalhos, Arremesso automático, sons e notificações ficam no navegador. Parte dessas preferências usa o armazenamento do site da Twitch. O tema também é compartilhado pelo armazenamento da extensão com o Modo Live.
 
-O histórico diário armazena localmente nome e tipo do evento, horário de detecção, última confirmação, prazo estimado e indicação de encerramento confirmado. Não contém mensagens do chat. Os registros permanecem ao reabrir o navegador; a interface mostra apenas o dia atual no fuso de Brasília e o conjunto armazenado é substituído na primeira consulta válida de outro dia. Não recupera períodos sem acompanhamento.
+O histórico diário registra nome do evento, tipo, horário de detecção, última confirmação e término estimado. Ele acompanha os eventos detectados durante o funcionamento da extensão e não recupera períodos sem acompanhamento.
+
+Para desfazer a proteção temporária, a extensão guarda o login e os identificadores das espécies que alterou. Esse registro permanece entre sessões até a conclusão da remoção ou a limpeza do armazenamento. Espécies já protegidas antes dessa ação são preservadas. O botão Desproteger todas as espécies remove todas as proteções por espécie da conta conectada.
 
 ## Comunicação e compartilhamento
 
-O processo de segundo plano da extensão consulta apenas as APIs do Twish em intervalos de aproximadamente 30 segundos, sujeitos ao agendamento do navegador. Usa a sessão existente e verifica, entre as abas do host permitido https://twish.com.br/*, se há uma página do CasalSkills aberta; a verificação não cria um histórico de navegação. Sem essa aba, não inicia novas consultas. A permissão alarms agenda a sincronização e o acesso ao host Twish permite as consultas autenticadas e essa verificação. A extensão não solicita a permissão cookies nem lê diretamente os cookies. O navegador pode enviar os cookies dessa sessão e os dados técnicos normais de uma conexão, como o endereço IP, ao Twish. A extensão não extrai senhas ou cookies para armazená-los ou enviá-los ao desenvolvedor.
+As consultas usam a sessão existente do Twish. As atualizações podem ocorrer ao abrir ou retornar às páginas, periodicamente durante seu uso e após ações como envio de pesca e entrada em atividades. O navegador e a disponibilidade do Twish podem afetar os prazos.
 
-O PescaSkills não envia os dados acessados a servidores do desenvolvedor, serviços de análise ou redes de publicidade. Não vende dados nem os transfere a terceiros para finalidades alheias ao funcionamento descrito. Não utiliza dados para avaliação de crédito ou concessão de empréstimos.
+O acesso a https://twish.com.br/* permite consultar as APIs e encaminhar as ações de proteção para a aba conectada. A permissão storage guarda estados e preferências. A permissão notifications permite exibir avisos opcionais do sistema. A extensão não solicita a permissão cookies nem extrai cookies para enviar ao desenvolvedor.
 
-Quando o usuário pressiona Enter ou clica no atalho de pesca com Arremesso automático ativado, o envio é realizado pela Twitch. Twitch e Twish tratam os dados em seus próprios serviços conforme suas respectivas políticas; esta política cobre o funcionamento da extensão.
+O PescaSkills não envia os dados acessados a servidores do desenvolvedor, serviços de análise ou redes de publicidade. Não vende dados nem utiliza esses dados para avaliação de crédito ou concessão de empréstimos.
 
-As notificações são exibidas pelo sistema operacional e podem conter nome e descrição do evento ou a indicação de pesca disponível. Os controles de pesca e eventos são independentes e começam desligados. A permissão notifications é usada apenas para esses avisos.
+O player e o chat incorporados no Modo Live conectam-se à Twitch. Twitch e Twish tratam os dados em seus próprios serviços conforme suas políticas. As mensagens enviadas pelo chat são recebidas pela Twitch e podem ser públicas no canal.
+
+As notificações podem conter o nome e a descrição de eventos ou a indicação de pesca disponível. Os controles são independentes e começam desligados.
 
 ## Controle do usuário
 
-O usuário pode desativar ou remover a extensão nas configurações do Microsoft Edge. A remoção da extensão elimina seu armazenamento próprio. As preferências salvas no armazenamento do site da Twitch podem exigir a limpeza dos dados desse site nas configurações do navegador, o que também pode afetar outras preferências e a sessão da Twitch.
+O usuário pode desativar ou remover a extensão nas configurações do navegador. A remoção elimina o armazenamento próprio da extensão. As preferências salvas no armazenamento do site podem exigir a limpeza dos dados desse site. Proteções aplicadas no Twish permanecem no serviço até serem removidas pela ação correspondente.
 
 ## Código e atualizações
 
-O código executado pela extensão está incluído no pacote. As consultas ao Twish obtêm dados JSON, sem baixar ou executar código remoto. Esta política será atualizada quando houver mudanças nas práticas descritas.
+O código da extensão está incluído no pacote. As consultas ao Twish obtêm dados JSON. O Modo Live incorpora as páginas oficiais de vídeo e chat da Twitch. Esta política será atualizada quando houver mudanças nas práticas descritas.
 
 ## Contato
 
-Responsável pelo projeto: Legacy1203.
+Responsável pelo projeto — Legacy1203.
 
-Dúvidas sobre privacidade podem ser encaminhadas pelo [suporte do PescaSkills no GitHub](https://github.com/Legacy1203/PescaSkills/issues). As issues são públicas: não inclua senhas, tokens ou outros dados sensíveis.
+Dúvidas podem ser encaminhadas pelo [suporte do PescaSkills no GitHub](https://github.com/Legacy1203/PescaSkills/issues). As issues são públicas.
